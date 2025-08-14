@@ -1,0 +1,84 @@
+using ExcelDataReader;
+using OfficeOpenXml;
+using System;
+using System.Collections.Generic;
+using System.Configuration;
+using System.Data;
+using System.Data.SqlClient;
+using System.IO;
+using System.Linq;
+using System.Web;
+using System.Web.UI;
+using System.Web.UI.WebControls;
+
+namespace WebApplication2
+{
+    public partial class WebForm1 : System.Web.UI.Page
+    {
+        string strConnetion = ConfigurationManager.ConnectionStrings["pywcon"].ConnectionString;
+        protected void Page_Load(object sender, EventArgs e)
+        {
+
+        }
+
+        protected void btnSubmit_Click(object sender, EventArgs e)
+        {
+            if (FileUpload1.HasFile)
+            {
+                CreateTableAndImport(FileUpload1.PostedFile.InputStream, strConnetion, "tblmfc_v1");
+            }
+        }
+        public static void CreateTableAndImport(Stream excelStream, string connectionString, string tableName)
+        {
+            //System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+
+            using (var reader = ExcelReaderFactory.CreateReader(excelStream))
+            {
+                // Convert Excel data to DataSet
+                var result = reader.AsDataSet(new ExcelDataSetConfiguration()
+                {
+                    ConfigureDataTable = (_) => new ExcelDataTableConfiguration()
+                    {
+                        UseHeaderRow = true
+                    }
+                });
+
+                var dt = result.Tables[0]; // Get first worksheet as DataTable
+
+                using (var sqlConn = new SqlConnection(connectionString))
+                {
+                    sqlConn.Open();
+
+                    // Drop table if exists
+                    var dropCmd = new SqlCommand($"IF OBJECT_ID('{tableName}', 'U') IS NOT NULL DROP TABLE [{tableName}]", sqlConn);
+                    dropCmd.ExecuteNonQuery();
+
+                    // Build CREATE TABLE SQL dynamically
+                    var createTableSql = $"CREATE TABLE [{tableName}] (";
+                    foreach (DataColumn col in dt.Columns)
+                    {
+                        string colName = col.ColumnName.Replace(" ", "_");
+                        createTableSql += $"[{colName}] NVARCHAR(255),";
+                    }
+                    createTableSql = createTableSql.TrimEnd(',') + ")";
+
+                    var createCmd = new SqlCommand(createTableSql, sqlConn);
+                    createCmd.ExecuteNonQuery();
+
+                    // Rename DataTable columns to match SQL table columns (remove spaces)
+                    foreach (DataColumn col in dt.Columns)
+                    {
+                        col.ColumnName = col.ColumnName.Replace(" ", "_");
+                    }
+
+                    // Bulk insert data
+                    using (var bulkCopy = new SqlBulkCopy(sqlConn))
+                    {
+                        bulkCopy.DestinationTableName = tableName;
+                        bulkCopy.WriteToServer(dt);
+                    }
+                }
+            }
+        }
+    }
+}
